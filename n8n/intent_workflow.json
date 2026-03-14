@@ -1,0 +1,156 @@
+{
+  "name": "YaadKaro Intent Orchestration",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "yaadkaro/intent",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "Webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [200, 200]
+    },
+    {
+      "parameters": {
+        "url": "={{($env.BACKEND_URL || \"http://host.docker.internal:8001\") + \"/api/intents/extract\"}}",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "json",
+        "jsonBody": "={\"raw_input\": $json.body.raw_input, \"product_url\": $json.body.product_url}"
+      },
+      "id": "Extract Intent",
+      "name": "Extract Intent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 200]
+    },
+    {
+      "parameters": {
+        "url": "={{($env.BACKEND_URL || \"http://host.docker.internal:8001\") + \"/api/intents/save\"}}",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "json",
+        "jsonBody": "={\"intent\": $json, \"user_id\": \"demo\"}"
+      },
+      "id": "Save Intent",
+      "name": "Save Intent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [720, 200]
+    },
+    {
+      "parameters": {},
+      "id": "Respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [980, 200]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "hours", "value": 2 }
+          ]
+        }
+      },
+      "id": "Schedule",
+      "name": "Every 2 Hours",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [200, 480]
+    },
+    {
+      "parameters": {
+        "url": "={{($env.BACKEND_URL || \"http://host.docker.internal:8001\") + \"/api/intents/list\"}}",
+        "method": "GET"
+      },
+      "id": "List Intents",
+      "name": "List Intents",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 480]
+    },
+    {
+      "parameters": {
+        "batchSize": 1
+      },
+      "id": "Split",
+      "name": "Split In Batches",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 1,
+      "position": [720, 480]
+    },
+    {
+      "parameters": {
+        "url": "={{($env.BACKEND_URL || \"http://host.docker.internal:8001\") + \"/api/deal-check\"}}",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "json",
+        "jsonBody": "={\"intent_id\": $json.id, \"user_id\": $json.user_id}"
+      },
+      "id": "Deal Check",
+      "name": "Deal Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [980, 480]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            { "value1": "={{$json.deal_found}}", "operation": "isTrue" }
+          ]
+        }
+      },
+      "id": "Deal Found?",
+      "name": "Deal Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1240, 480]
+    },
+    {
+      "parameters": {},
+      "id": "NoOp",
+      "name": "Notify (Demo)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1480, 480]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Extract Intent", "type": "main", "index": 0 }]]
+    },
+    "Extract Intent": {
+      "main": [[{ "node": "Save Intent", "type": "main", "index": 0 }]]
+    },
+    "Save Intent": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    },
+    "Every 2 Hours": {
+      "main": [[{ "node": "List Intents", "type": "main", "index": 0 }]]
+    },
+    "List Intents": {
+      "main": [[{ "node": "Split In Batches", "type": "main", "index": 0 }]]
+    },
+    "Split In Batches": {
+      "main": [
+        [{ "node": "Deal Check", "type": "main", "index": 0 }],
+        [{ "node": "Split In Batches", "type": "main", "index": 1 }]
+      ]
+    },
+    "Deal Check": {
+      "main": [[{ "node": "Deal Found?", "type": "main", "index": 0 }]]
+    },
+    "Deal Found?": {
+      "main": [[{ "node": "Notify (Demo)", "type": "main", "index": 0 }], []]
+    }
+  },
+  "active": false,
+  "settings": {}
+}
