@@ -21,3 +21,8 @@ dist/
 # Logs
 *.log
 logs/
+
+# Databases / local state
+*.db
+*.sqlite3
+backend/chroma/
