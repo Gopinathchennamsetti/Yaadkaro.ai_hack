@@ -66,6 +66,20 @@
     },
     {
       "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "days", "value": 1 }
+          ]
+        }
+      },
+      "id": "Schedule Price",
+      "name": "Daily Price Refresh",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [200, 720]
+    },
+    {
+      "parameters": {
         "url": "={{($env.BACKEND_URL || \"http://host.docker.internal:8001\") + \"/api/intents/list\"}}",
         "method": "GET"
       },
@@ -77,6 +91,17 @@
     },
     {
       "parameters": {
+        "url": "={{($env.BACKEND_URL || \"http://host.docker.internal:8001\") + \"/api/intents/list\"}}",
+        "method": "GET"
+      },
+      "id": "List Intents Price",
+      "name": "List Intents (Price)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 720]
+    },
+    {
+      "parameters": {
         "batchSize": 1
       },
       "id": "Split",
@@ -84,6 +109,16 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 1,
       "position": [720, 480]
+    },
+    {
+      "parameters": {
+        "batchSize": 1
+      },
+      "id": "Split Price",
+      "name": "Split In Batches (Price)",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 1,
+      "position": [720, 720]
     },
     {
       "parameters": {
@@ -98,6 +133,20 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4,
       "position": [980, 480]
+    },
+    {
+      "parameters": {
+        "url": "={{($env.BACKEND_URL || \"http://host.docker.internal:8001\") + \"/api/intents/refresh-price\"}}",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "json",
+        "jsonBody": "={\"intent_id\": $json.id}"
+      },
+      "id": "Refresh Price",
+      "name": "Refresh Price",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [980, 720]
     },
     {
       "parameters": {
@@ -135,8 +184,14 @@
     "Every 2 Hours": {
       "main": [[{ "node": "List Intents", "type": "main", "index": 0 }]]
     },
+    "Daily Price Refresh": {
+      "main": [[{ "node": "List Intents (Price)", "type": "main", "index": 0 }]]
+    },
     "List Intents": {
       "main": [[{ "node": "Split In Batches", "type": "main", "index": 0 }]]
+    },
+    "List Intents (Price)": {
+      "main": [[{ "node": "Split In Batches (Price)", "type": "main", "index": 0 }]]
     },
     "Split In Batches": {
       "main": [
@@ -144,8 +199,17 @@
         [{ "node": "Split In Batches", "type": "main", "index": 1 }]
       ]
     },
+    "Split In Batches (Price)": {
+      "main": [
+        [{ "node": "Refresh Price", "type": "main", "index": 0 }],
+        [{ "node": "Split In Batches (Price)", "type": "main", "index": 1 }]
+      ]
+    },
     "Deal Check": {
       "main": [[{ "node": "Deal Found?", "type": "main", "index": 0 }]]
+    },
+    "Refresh Price": {
+      "main": [[{ "node": "Split In Batches (Price)", "type": "main", "index": 1 }]]
     },
     "Deal Found?": {
       "main": [[{ "node": "Notify (Demo)", "type": "main", "index": 0 }], []]

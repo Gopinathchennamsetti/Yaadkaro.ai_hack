@@ -9,9 +9,9 @@ services:
       - N8N_PROTOCOL=http
       - WEBHOOK_URL=http://localhost:${N8N_PORT:-5678}/
       - N8N_DIAGNOSTICS_ENABLED=false
+      - BACKEND_URL=http://host.docker.internal:8001
     volumes:
       - n8n_data:/home/node/.n8n
 
 volumes:
   n8n_data:
-

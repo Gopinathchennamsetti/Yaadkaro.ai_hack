@@ -44,4 +44,9 @@ These use `BACKEND_URL` with a fallback to `http://host.docker.internal:8001`.
 ## Intent orchestration workflow
 Import `n8n/intent_workflow.json` to get:
 - Webhook → intent extract → save
-- Scheduled deal checks every 2 hours (demo notification node)
+- Scheduled deal checks every 2 hours
+- Daily price refresh for wishlist items (feeds Insights)
+
+After import:
+1) Open the workflow and click **Activate** (top right).
+2) In n8n, you should see the cron schedules running (Every 2 Hours + Daily Price Refresh).

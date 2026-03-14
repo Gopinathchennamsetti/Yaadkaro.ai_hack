@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect } from "react";
-import { BrowserRouter, Routes, Route, useNavigate, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useNavigate, useLocation, Navigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Search, ShoppingCart, Star, ExternalLink, Zap,
@@ -17,23 +17,32 @@ import {
   listIntents,
   optimizePayment,
   dealCheck,
+  voiceGetCards,
+  voiceChat,
+  voiceCreateOrder,
+  voiceOrderStatus,
+  authSignup,
+  authLogin,
+  updateIntent,
+  refreshIntentPrice,
+  getIntentPriceHistory,
 } from "./lib/api.js";
 
 // ── Design tokens ─────────────────────────────────────────────────────────
 const S = {
-  bg0:    "#0b0d10",
-  bg1:    "#10141a",
-  bg2:    "#141a22",
-  bg3:    "#1b232d",
-  border: "#2a323d",
-  text:   "#e7ebf2",
-  muted:  "#9aa6b2",
-  faint:  "rgba(231,235,242,0.28)",
-  brand:  "#22d3c5",
-  brandD: "#18b8ad",
-  green:  "#2fe88a",
-  amber:  "#f4b860",
-  red:    "#ff6b6b",
+  bg0:    "#FAF6F0",
+  bg1:    "#F5EFE6",
+  bg2:    "#FFF8F2",
+  bg3:    "#FFFFFF",
+  border: "#E7DCD2",
+  text:   "#2E2A27",
+  muted:  "#7C6F66",
+  faint:  "rgba(46,42,39,0.35)",
+  brand:  "#E8673A",
+  brandD: "#D85B31",
+  green:  "#2F8F5B",
+  amber:  "#D79A4E",
+  red:    "#C94A3D",
 };
 
 // ── Store logo colours per source ─────────────────────────────────────────
@@ -46,15 +55,15 @@ const SOURCE_META = {
 
 // ── Shared CSS-in-JS helpers ───────────────────────────────────────────────
 const card = {
-  background: `linear-gradient(180deg, ${S.bg2}, ${S.bg1})`,
+  background: S.bg3,
   border: `1px solid ${S.border}`,
-  borderRadius: 16,
-  boxShadow: "0 10px 30px rgba(0,0,0,0.35)",
+  borderRadius: 12,
+  boxShadow: "0 10px 26px rgba(76,56,40,0.08)",
 };
 
 const inputStyle = {
   width: "100%",
-  background: S.bg2,
+  background: S.bg3,
   border: `1px solid ${S.border}`,
   borderRadius: 12,
   padding: "14px 18px",
@@ -67,7 +76,7 @@ const inputStyle = {
 
 const btnPrimary = {
   background: S.brand,
-  color: "#071014",
+  color: "#fff",
   border: "none",
   borderRadius: 12,
   padding: "14px 28px",
@@ -81,15 +90,30 @@ const btnPrimary = {
   fontFamily: "inherit",
 };
 
+function cacheCheckoutProduct(product) {
+  try {
+    sessionStorage.setItem("checkout_product", JSON.stringify(product));
+  } catch {}
+}
+
+function readCheckoutProduct() {
+  try {
+    const raw = sessionStorage.getItem("checkout_product");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Source badge ───────────────────────────────────────────────────────────
 function SourceBadge({ source }) {
   const meta = SOURCE_META[source] ?? { color: S.muted, bg: S.bg3, short: "?" };
   return (
     <span style={{
       display: "inline-flex", alignItems: "center", gap: 5,
-      background: meta.bg, color: meta.color,
-      border: `1px solid ${meta.color}30`,
-      borderRadius: 6, padding: "3px 9px", fontSize: 12, fontWeight: 600,
+      background: "transparent", color: meta.color,
+      border: `1px solid ${meta.color}55`,
+      borderRadius: 999, padding: "2px 8px", fontSize: 11, fontWeight: 600,
     }}>
       {source}
     </span>
@@ -110,12 +134,12 @@ function Stars({ rating, reviews }) {
 
 // ── Top bar / shell ──────────────────────────────────────────────────────
 function StatusChip({ label, status, tone }) {
-  const toneColor = tone === "purple" ? "#7c5cff" : tone === "yellow" ? "#f4b860" : S.brand;
+  const toneColor = tone === "purple" ? "#9A6B53" : tone === "yellow" ? S.amber : S.brand;
   return (
     <div style={{
       display: "inline-flex", alignItems: "center", gap: 8,
-      padding: "6px 10px", borderRadius: 10,
-      background: S.bg2, border: `1px solid ${S.border}`,
+      padding: "6px 10px", borderRadius: 999,
+      background: S.bg3, border: `1px solid ${S.border}`,
       color: S.text, fontSize: 12,
     }}>
       <span style={{ width: 8, height: 8, borderRadius: 999, background: toneColor }} />
@@ -128,26 +152,24 @@ function StatusChip({ label, status, tone }) {
 function TopBar() {
   const navigate = useNavigate();
   const location = useLocation();
+  if (location.pathname === "/auth") return null;
   const navItems = [
     { label: "Dashboard", path: "/" },
-    { label: "Search", path: "/search" },
+    { label: "Shop Agent", path: "/search" },
     { label: "Watchlist", path: "/watchlist" },
     { label: "Checkout", path: "/checkout" },
+    { label: "Insights", path: "/insights" },
   ];
   return (
     <div style={{
       position: "sticky", top: 0, zIndex: 40,
-      background: "rgba(11,13,16,0.85)",
+      background: "rgba(250,246,240,0.88)",
       backdropFilter: "blur(12px)",
       borderBottom: `1px solid ${S.border}`,
     }}>
       <div style={{ maxWidth: 1200, margin: "0 auto", padding: "16px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <div style={{
-            width: 30, height: 30, borderRadius: 9,
-            background: `radial-gradient(circle at 30% 30%, ${S.brand}, #0f3b3e)`,
-            border: `1px solid ${S.brand}55`,
-          }} />
+          <img src="/logo.svg" alt="YaadKaro AI" style={{ width: 34, height: 34, borderRadius: 10 }} />
           <div>
             <div style={{ fontWeight: 700, letterSpacing: 0.2 }}>YaadKaro AI</div>
             <div style={{ fontSize: 11, color: S.muted }}>Intent-Aware Autonomous Commerce Agent</div>
@@ -161,10 +183,10 @@ function TopBar() {
                 key={n.path}
                 onClick={() => navigate(n.path)}
                 style={{
-                  background: active ? S.bg3 : S.bg2,
+                  background: active ? S.brand : S.bg3,
                   border: `1px solid ${active ? S.brand : S.border}`,
-                  color: active ? S.text : S.muted,
-                  padding: "6px 12px", borderRadius: 10, fontSize: 12, cursor: "pointer",
+                  color: active ? "#fff" : S.muted,
+                  padding: "6px 14px", borderRadius: 999, fontSize: 12, cursor: "pointer",
                 }}
               >
                 {n.label}
@@ -172,10 +194,21 @@ function TopBar() {
             );
           })}
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <StatusChip label="Intent Detection" status="Analyzing" tone="green" />
-          <StatusChip label="Deal Intelligence" status="Scanning" tone="purple" />
-          <StatusChip label="Payment Optimizer" status="Ready" tone="yellow" />
+        <div>
+          <button
+            onClick={() => navigate("/logout")}
+            style={{
+              background: "transparent",
+              border: `1px solid ${S.border}`,
+              color: S.muted,
+              padding: "6px 12px",
+              borderRadius: 999,
+              fontSize: 12,
+              cursor: "pointer",
+            }}
+          >
+            Sign Out
+          </button>
         </div>
       </div>
     </div>
@@ -187,7 +220,7 @@ function PageShell({ children }) {
     <div style={{ minHeight: "100vh", background: S.bg0, color: S.text }}>
       <div style={{
         position: "fixed", inset: 0,
-        background: "radial-gradient(800px 400px at 15% 10%, rgba(34,211,197,0.10), transparent 60%), radial-gradient(700px 500px at 85% 20%, rgba(124,92,255,0.08), transparent 60%)",
+        background: "radial-gradient(900px 520px at 10% 5%, rgba(232,103,58,0.08), transparent 60%), radial-gradient(800px 520px at 85% 10%, rgba(215,154,78,0.10), transparent 60%), repeating-linear-gradient(45deg, rgba(0,0,0,0.018), rgba(0,0,0,0.018) 1px, transparent 1px, transparent 6px)",
         pointerEvents: "none",
       }} />
       <TopBar />
@@ -198,10 +231,27 @@ function PageShell({ children }) {
   );
 }
 
+function isAuthed() {
+  try {
+    return localStorage.getItem("auth_user") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function RequireAuth({ children }) {
+  const location = useLocation();
+  if (!isAuthed() && location.pathname !== "/auth") {
+    return <Navigate to="/auth" replace />;
+  }
+  return children;
+}
+
 // ── Deal alert banner ─────────────────────────────────────────────────────
 function DealAlertBanner() {
   const navigate = useNavigate();
   const [deals, setDeals] = useState([]);
+  const location = useLocation();
 
   useEffect(() => {
     let mounted = true;
@@ -222,6 +272,7 @@ function DealAlertBanner() {
     };
   }, []);
 
+  if (location.pathname === "/auth") return null;
   if (!deals.length) return null;
   const first = deals[0];
   return (
@@ -278,6 +329,7 @@ function DashboardPage() {
     refresh();
   }, [refresh]);
 
+
   const active = intents.filter((i) => !i.deal_found);
   const deals = intents.filter((i) => i.deal_found);
   const history = orders;
@@ -297,6 +349,7 @@ function DashboardPage() {
     saved: totalSaved,
   };
 
+
   const doWatch = async () => {
     if (!query.trim()) return;
     const intent = await extractIntent(query.trim());
@@ -309,6 +362,7 @@ function DashboardPage() {
     if (!query.trim()) return;
     navigate("/search", { state: { q: query.trim() } });
   };
+
 
   const checkDeal = async (intentId) => {
     setLoadingDeals((m) => ({ ...m, [intentId]: true }));
@@ -330,6 +384,7 @@ function DashboardPage() {
       source: deal.best_store || "Store",
       link: deal.product_url || "",
     };
+    cacheCheckoutProduct(product);
     navigate("/checkout", { state: { product } });
   };
 
@@ -362,6 +417,7 @@ function DashboardPage() {
       .finally(() => { if (mounted) setPayLoading(false); });
     return () => { mounted = false; };
   }, [featuredDeal?.current_price, featuredIntent?.budget_max]);
+
 
   return (
     <PageShell>
@@ -405,6 +461,7 @@ function DashboardPage() {
           </div>
         </div>
 
+
         <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
           <div style={{ ...card, padding: 16 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
@@ -415,10 +472,21 @@ function DashboardPage() {
               {active.map((i) => {
                 const deal = dealMap[i.id];
                 return (
-                  <div key={i.id} style={{ background: S.bg3, border: `1px solid ${S.border}`, borderRadius: 12, padding: 12, display: "grid", gridTemplateColumns: "1fr auto", gap: 10 }}>
-                    <div>
+                  <div key={i.id} style={{ background: S.bg3, border: `1px solid ${S.border}`, borderRadius: 12, padding: 12, display: "grid", gridTemplateColumns: "auto 1fr auto", gap: 10, alignItems: "center" }}>
+                    {i.thumbnail && (
+                      <div style={{
+                        width: 44, height: 44, borderRadius: 10, overflow: "hidden",
+                        background: S.bg2, border: `1px solid ${S.border}`,
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                      }}>
+                        <img src={i.thumbnail} alt={i.product_name || "Product"} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+                      </div>
+                    )}
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 600 }}>{i.product_name || i.raw_input}</div>
-                      <div style={{ fontSize: 12, color: S.muted }}>{i.category || "Category"} · Budget ₹{Number(i.budget_max || 0).toLocaleString()}</div>
+                      <div style={{ fontSize: 12, color: S.muted }}>
+                        {i.category || "Category"} · Target {i.budget_max ? `₹${Number(i.budget_max).toLocaleString()}` : "—"}
+                      </div>
                     </div>
                     <div style={{ textAlign: "right" }}>
                       <div style={{ fontWeight: 700, color: deal?.current_price ? S.green : S.text }}>
@@ -439,13 +507,24 @@ function DashboardPage() {
             <div style={{ ...card, padding: 16 }}>
               <div style={{ fontWeight: 600, marginBottom: 10 }}>Active Intents</div>
               <div style={{ display: "grid", gap: 10 }}>
-                {intents.slice(0, 4).map((i) => (
-                  <div key={i.id} style={{ background: S.bg3, border: `1px solid ${S.border}`, borderRadius: 12, padding: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>{i.product_name || i.raw_input}</div>
-                      <div style={{ fontSize: 11, color: S.muted }}>{i.category || "General"} · Target ₹{Number(i.budget_max || 0).toLocaleString()}</div>
+              {intents.slice(0, 4).map((i) => (
+                <div key={i.id} style={{ background: S.bg3, border: `1px solid ${S.border}`, borderRadius: 12, padding: 12, display: "grid", gridTemplateColumns: "auto 1fr auto", gap: 10, alignItems: "center" }}>
+                  {i.thumbnail && (
+                    <div style={{
+                      width: 44, height: 44, borderRadius: 10, overflow: "hidden",
+                      background: S.bg2, border: `1px solid ${S.border}`,
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                    }}>
+                      <img src={i.thumbnail} alt={i.product_name || "Product"} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
                     </div>
-                    <div style={{ color: i.deal_found ? S.green : S.muted, fontSize: 12 }}>
+                  )}
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600 }}>{i.product_name || i.raw_input}</div>
+                    <div style={{ fontSize: 11, color: S.muted }}>
+                      {i.category || "General"} · Target {i.budget_max ? `₹${Number(i.budget_max).toLocaleString()}` : "—"}
+                    </div>
+                  </div>
+                  <div style={{ color: i.deal_found ? S.green : S.muted, fontSize: 12 }}>
                       {i.deal_found ? "Deal Found" : "Tracking"}
                     </div>
                   </div>
@@ -458,7 +537,7 @@ function DashboardPage() {
                 <div style={{ fontWeight: 600 }}>Payment Optimizer</div>
                 <span style={{ fontSize: 11, color: S.muted }}>Pine Labs</span>
               </div>
-              <div style={{ marginTop: 12, background: "#0f2c2c", border: `1px solid ${S.brand}55`, borderRadius: 12, padding: 12 }}>
+              <div style={{ marginTop: 12, background: "#FFF1E8", border: `1px solid ${S.brand}40`, borderRadius: 12, padding: 12 }}>
               <div style={{ fontSize: 12, color: S.muted }}>Recommended</div>
                 {payLoading && <div style={{ color: S.muted, fontSize: 12, marginTop: 6 }}>Calculating…</div>}
                 {!payLoading && payOptions[0] && (
@@ -473,17 +552,15 @@ function DashboardPage() {
                       if (featuredIntent) checkDeal(featuredIntent.id);
                       return;
                     }
-                    navigate("/checkout", {
-                      state: {
-                        product: {
-                          title: featuredIntent?.product_name || featuredIntent?.raw_input || "Product",
-                          price: Number(featuredDeal.current_price),
-                          price_str: `₹${Number(featuredDeal.current_price).toLocaleString()}`,
-                          source: featuredDeal.best_store || "Store",
-                          link: featuredDeal.product_url || "",
-                        },
-                      },
-                    });
+                    const product = {
+                      title: featuredIntent?.product_name || featuredIntent?.raw_input || "Product",
+                      price: Number(featuredDeal.current_price),
+                      price_str: `₹${Number(featuredDeal.current_price).toLocaleString()}`,
+                      source: featuredDeal.best_store || "Store",
+                      link: featuredDeal.product_url || "",
+                    };
+                    cacheCheckoutProduct(product);
+                    navigate("/checkout", { state: { product } });
                   }}
                   style={{ marginTop: 10, width: "100%", background: S.brand, border: "none", color: "#071014", borderRadius: 10, padding: "10px 12px", fontWeight: 700 }}
                 >
@@ -566,7 +643,7 @@ function SearchPage({ initialQuery = "" }) {
           <button
             onClick={() => navigate("/watchlist")}
             style={{
-              marginTop: 14, background: S.bg2, border: `1px solid ${S.border}`,
+              marginTop: 14, background: "transparent", border: `1px solid ${S.border}`,
               borderRadius: 10, padding: "8px 14px", fontSize: 12,
               color: S.muted, cursor: "pointer", fontFamily: "inherit",
             }}
@@ -634,7 +711,7 @@ function SearchPage({ initialQuery = "" }) {
               <button key={ex}
                 onClick={() => { setQuery(ex); handleSearch(ex); }}
                 style={{
-                  background: S.bg2, border: `1px solid ${S.border}`,
+                  background: "transparent", border: `1px solid ${S.border}`,
                   borderRadius: 20, padding: "6px 14px", fontSize: 13,
                   color: S.muted, cursor: "pointer", transition: "all 0.15s",
                   fontFamily: "inherit",
@@ -721,6 +798,7 @@ function ResultsPage() {
   const cheapest = filtered[0];
 
   const handleBuy = (product) => {
+    cacheCheckoutProduct(product);
     navigate("/checkout", { state: { product } });
   };
 
@@ -729,6 +807,9 @@ function ResultsPage() {
     setWatchingId(idx);
     try {
       const intent = await extractIntent(product.title, product.link || undefined);
+      intent.thumbnail = product.thumbnail || "";
+      intent.product_url = product.link || "";
+      if (!intent.product_name) intent.product_name = product.title;
       await saveIntent(intent, "demo");
       setWatchMsg("Added to watchlist.");
     } catch (err) {
@@ -926,7 +1007,7 @@ function ResultsPage() {
             )}
 
             {/* Product grid */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 14 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 14 }}>
               {filtered.map((item, idx) => {
                 const isExpanded = expandedId === idx;
                 const isCheapest = item === cheapest && filterSource === "All";
@@ -942,16 +1023,29 @@ function ResultsPage() {
                         ? `1px solid ${S.green}40`
                         : `1px solid ${S.border}`,
                       overflow: "hidden",
+                      position: "relative",
                       transition: "border-color 0.2s, transform 0.15s",
                       cursor: "pointer",
                     }}
                     whileHover={{ y: -2 }}
                   >
+                    <div style={{ position: "absolute", top: 12, left: 12, zIndex: 2, display: "flex", gap: 6 }}>
+                      <SourceBadge source={item.source} />
+                      {isCheapest && (
+                        <span style={{
+                          background: `${S.green}12`, color: S.green,
+                          border: `1px solid ${S.green}30`,
+                          borderRadius: 999, padding: "2px 8px", fontSize: 10, fontWeight: 600,
+                        }}>
+                          Best
+                        </span>
+                      )}
+                    </div>
                     {/* Thumbnail */}
                     {item.thumbnail && (
                       <div style={{
-                        width: "100%", height: 180, overflow: "hidden",
-                        background: S.bg3, display: "flex",
+                        width: "100%", height: 170, overflow: "hidden",
+                        background: S.bg2, display: "flex",
                         alignItems: "center", justifyContent: "center",
                       }}>
                         <img
@@ -964,20 +1058,6 @@ function ResultsPage() {
                     )}
 
                     <div style={{ padding: 16 }}>
-                      {/* Source + cheapest badge */}
-                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-                        <SourceBadge source={item.source} />
-                        {isCheapest && (
-                          <span style={{
-                            background: `${S.green}18`, color: S.green,
-                            border: `1px solid ${S.green}30`,
-                            borderRadius: 6, padding: "2px 8px", fontSize: 11, fontWeight: 600,
-                          }}>
-                            Cheapest
-                          </span>
-                        )}
-                      </div>
-
                       {/* Title */}
                       <p
                         style={{
@@ -1003,7 +1083,7 @@ function ResultsPage() {
                       {/* Price + actions */}
                       <div style={{ display: "flex", alignItems: "center",
                                     justifyContent: "space-between", marginTop: 12, gap: 8 }}>
-                        <span style={{ fontSize: 22, fontWeight: 700, color: S.text }}>
+                        <span style={{ fontSize: 22, fontWeight: 700, color: S.brand }}>
                           {item.price_str}
                         </span>
                         <div style={{ display: "flex", gap: 6 }}>
@@ -1030,17 +1110,17 @@ function ResultsPage() {
                             onClick={() => handleWatch(item, idx)}
                             disabled={watchingId === idx}
                             style={{
-                              background: S.bg3,
+                              background: "transparent",
                               border: `1px solid ${S.border}`,
-                              color: S.muted,
+                              color: S.text,
                               borderRadius: 9,
                               padding: "8px 10px",
                               fontSize: 12,
                               cursor: "pointer",
                             }}
-                            title="Watch this product"
+                            title="Track this product"
                           >
-                            {watchingId === idx ? <Loader2 size={14} /> : "Watch"}
+                            {watchingId === idx ? <Loader2 size={14} /> : "Track"}
                           </button>
                           <button
                             onClick={() => handleBuy(item)}
@@ -1089,7 +1169,7 @@ function ResultsPage() {
 function CheckoutPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { product } = location.state ?? {};
+  const [product, setProduct] = useState(location.state?.product || readCheckoutProduct());
 
   const [form, setForm] = useState({ name: "", email: "", phone: "" });
   const [errors, setErrors] = useState({});
@@ -1097,17 +1177,48 @@ function CheckoutPage() {
   const [apiError, setApiError] = useState("");
   const [paymentOptions, setPaymentOptions] = useState([]);
   const [paymentLoading, setPaymentLoading] = useState(false);
+  const [voiceCards, setVoiceCards] = useState([]);
+  const [voiceInput, setVoiceInput] = useState("");
+  const [voiceHistory, setVoiceHistory] = useState([]);
+  const [voiceLoading, setVoiceLoading] = useState(false);
+  const [voiceError, setVoiceError] = useState("");
+  const [voiceReply, setVoiceReply] = useState("");
+  const [voiceAction, setVoiceAction] = useState(null);
+  const [voiceOrder, setVoiceOrder] = useState(null);
+  const [voiceStatus, setVoiceStatus] = useState(null);
+  const [voicePolling, setVoicePolling] = useState(false);
+  const [voiceSelectedCard, setVoiceSelectedCard] = useState("");
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceSpeaking, setVoiceSpeaking] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+
+  useEffect(() => {
+    if (location.state?.product) {
+      cacheCheckoutProduct(location.state.product);
+      setProduct(location.state.product);
+    }
+  }, [location.state]);
+
+  useEffect(() => {
+    let mounted = true;
+    voiceGetCards("demo_customer")
+      .then((cards) => { if (mounted) setVoiceCards(cards || []); })
+      .catch(() => { if (mounted) setVoiceCards([]); });
+    return () => { mounted = false; };
+  }, []);
 
   if (!product) {
     return (
-      <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column",
-                    alignItems: "center", justifyContent: "center", gap: 16 }}>
-        <Package size={40} style={{ color: S.faint }} />
-        <p style={{ color: S.muted }}>No product selected.</p>
-        <button onClick={() => navigate("/")} style={btnPrimary}>
-          <ArrowLeft size={15} /> Search Products
-        </button>
-      </div>
+      <PageShell>
+        <div style={{ minHeight: "60vh", display: "flex", flexDirection: "column",
+                      alignItems: "center", justifyContent: "center", gap: 16 }}>
+          <Package size={40} style={{ color: S.faint }} />
+          <p style={{ color: S.muted }}>No product selected.</p>
+          <button onClick={() => navigate("/search")} style={btnPrimary}>
+            <ArrowLeft size={15} /> Search Products
+          </button>
+        </div>
+      </PageShell>
     );
   }
 
@@ -1130,6 +1241,120 @@ function CheckoutPage() {
     return () => { mounted = false; };
   }, [product.price, product.source]);
 
+  const speak = (text) => {
+    if (!voiceEnabled) return;
+    try {
+      const utter = new SpeechSynthesisUtterance(text || "Okay.");
+      utter.lang = "en-IN";
+      utter.onstart = () => setVoiceSpeaking(true);
+      utter.onend = () => setVoiceSpeaking(false);
+      utter.onerror = () => setVoiceSpeaking(false);
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utter);
+    } catch {}
+  };
+
+  const handleVoiceSend = async () => {
+    if (!voiceInput.trim()) return;
+    setVoiceLoading(true);
+    setVoiceError("");
+    setVoiceReply("");
+    setVoiceAction(null);
+    try {
+      const history = [...voiceHistory, { role: "user", content: voiceInput.trim() }];
+      const res = await voiceChat({
+        message: voiceInput.trim(),
+        history,
+        customer_id: "demo_customer",
+        selected_card_id: voiceSelectedCard ? Number(voiceSelectedCard) : undefined,
+      });
+      const reply = res.reply || "";
+      const newHistory = [...history, { role: "assistant", content: reply }];
+      setVoiceHistory(newHistory);
+      setVoiceReply(reply);
+      if (res.action) {
+        setVoiceAction(res.action);
+      }
+      setVoiceInput("");
+      speak(reply);
+    } catch (err) {
+      setVoiceError(err.response?.data?.detail || err.message || "Voice chat failed");
+    } finally {
+      setVoiceLoading(false);
+    }
+  };
+
+  const handleVoicePay = async () => {
+    if (!voiceAction) return;
+    setVoiceLoading(true);
+    setVoiceError("");
+    try {
+      const res = await voiceCreateOrder({
+        customer_id: "demo_customer",
+        customer_name: voiceAction.customer_name || "Customer",
+        card_id: voiceAction.card_id,
+        product: voiceAction.product,
+        amount_inr: voiceAction.amount_inr,
+        coupon: voiceAction.coupon || null,
+        final_amount_inr: voiceAction.final_amount_inr || voiceAction.amount_inr,
+      });
+      setVoiceOrder(res);
+      setVoiceStatus(null);
+      speak("Payment proceeding. Please complete the payment.");
+      if (res.redirect_url) {
+        window.open(res.redirect_url, "_blank", "noopener,noreferrer");
+      }
+    } catch (err) {
+      setVoiceError(err.response?.data?.detail || err.message || "Create order failed");
+    } finally {
+      setVoiceLoading(false);
+    }
+  };
+
+  const pollVoiceStatus = async () => {
+    if (!voiceOrder?.order_id) return;
+    setVoicePolling(true);
+    try {
+      const res = await voiceOrderStatus(voiceOrder.order_id);
+      setVoiceStatus(res);
+      if (res.voice_message) speak(res.voice_message);
+    } catch (err) {
+      setVoiceError(err.response?.data?.detail || err.message || "Status check failed");
+    } finally {
+      setVoicePolling(false);
+    }
+  };
+
+  const handleVoiceMic = () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setVoiceError("Speech recognition not supported in this browser.");
+      return;
+    }
+    const recog = new SpeechRecognition();
+    recog.lang = "en-IN";
+    recog.interimResults = false;
+    recog.onstart = () => setVoiceListening(true);
+    recog.onend = () => setVoiceListening(false);
+    recog.onerror = () => {
+      setVoiceListening(false);
+      setVoiceError("Speech recognition error.");
+    };
+    recog.onresult = (e) => {
+      const text = e.results?.[0]?.[0]?.transcript || "";
+      if (text) {
+        setVoiceInput(text);
+        const lower = text.toLowerCase();
+        if (voiceAction && /yes|proceed|confirm|pay now|go ahead|continue/.test(lower)) {
+          handleVoicePay();
+        } else {
+          setTimeout(() => handleVoiceSend(), 0);
+        }
+      }
+    };
+    recog.start();
+  };
+
   const validate = () => {
     const e = {};
     if (!form.name.trim()) e.name = "Name is required";
@@ -1149,6 +1374,7 @@ function CheckoutPage() {
         price: product.price,
         source: product.source,
         product_link: product.link || "",
+        product_thumbnail: product.thumbnail || "",
         customer_name: form.name,
         customer_email: form.email,
         customer_phone: form.phone,
@@ -1184,6 +1410,8 @@ function CheckoutPage() {
         type={type}
         style={{
           ...inputStyle,
+          width: "100%",
+          boxSizing: "border-box",
           borderColor: errors[id] ? S.red : S.border,
         }}
         placeholder={placeholder}
@@ -1205,7 +1433,7 @@ function CheckoutPage() {
   return (
     <PageShell>
       <div style={{ minHeight: "60vh", padding: "10px 0" }}>
-      <div style={{ maxWidth: 980, margin: "0 auto" }}>
+      <div style={{ maxWidth: 1120, margin: "0 auto" }}>
         {/* Back */}
         <button
           onClick={() => navigate(-1)}
@@ -1221,7 +1449,7 @@ function CheckoutPage() {
 
         <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 24 }}>Checkout</h1>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 380px", gap: 20, alignItems: "start" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(320px, 380px)", gap: 20, alignItems: "start" }}>
           {/* Left: customer form */}
           <div style={{ ...card, padding: 28 }}>
             <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 20 }}>Your Details</h2>
@@ -1287,8 +1515,124 @@ function CheckoutPage() {
             </div>
           </div>
 
-          {/* Right: order summary */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {/* Right: order summary + voice agent */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
+            {false && (
+            <div style={{ ...card, padding: 18, overflow: "hidden" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ fontWeight: 600 }}>Voice Pay (Before Payment)</div>
+                <label style={{ fontSize: 11, color: S.muted }}>
+                  <input
+                    type="checkbox"
+                    checked={voiceEnabled}
+                    onChange={(e) => setVoiceEnabled(e.target.checked)}
+                    style={{ marginRight: 6 }}
+                  />
+                  Voice output
+                </label>
+              </div>
+              <div style={{ marginTop: 10, display: "grid", gap: 10 }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <input
+                    value={voiceInput}
+                    onChange={(e) => setVoiceInput(e.target.value)}
+                    placeholder={`Pay ${product.price_str} for ${product.title}`}
+                    style={{ ...inputStyle, background: S.bg3, flex: "1 1 200px", minWidth: 0 }}
+                    onKeyDown={(e) => e.key === "Enter" && handleVoiceSend()}
+                  />
+                  <button
+                    onClick={handleVoiceMic}
+                    style={{ ...btnPrimary, padding: "12px 14px", background: S.bg3, color: S.text, border: `1px solid ${S.border}`, flex: "0 0 auto" }}
+                    title="Use microphone"
+                  >
+                    {voiceListening ? "Listening…" : "Mic"}
+                  </button>
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <select
+                    value={voiceSelectedCard}
+                    onChange={(e) => setVoiceSelectedCard(e.target.value)}
+                    style={{ ...inputStyle, width: "auto", padding: "10px 12px", background: S.bg3, flex: "1 1 160px", minWidth: 0 }}
+                  >
+                    <option value="">Auto-select card</option>
+                    {voiceCards.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.card_alias} ••{c.last4}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={handleVoiceSend}
+                    disabled={voiceLoading || !voiceInput.trim()}
+                    style={{ ...btnPrimary, padding: "10px 16px", flex: "0 0 auto" }}
+                  >
+                    {voiceLoading ? "Sending…" : "Send"}
+                  </button>
+                </div>
+                {voiceReply && (
+                  <div style={{ background: S.bg3, border: `1px solid ${S.border}`, borderRadius: 10, padding: "10px 12px", fontSize: 13 }}>
+                    {voiceReply}
+                  </div>
+                )}
+                {voiceAction && (
+                  <div style={{ background: "rgba(34,211,158,0.08)", border: `1px solid ${S.green}30`, borderRadius: 10, padding: "10px 12px", fontSize: 12 }}>
+                    Ready to pay: <strong>{voiceAction.product}</strong> · ₹{Number(voiceAction.amount_inr).toLocaleString()}
+                    <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
+                      <button onClick={handleVoicePay} style={{ ...btnPrimary, padding: "8px 12px", background: S.green, color: S.bg0 }}>
+                        Proceed to Pay
+                      </button>
+                      <button
+                        onClick={() => setVoiceAction(null)}
+                        style={{ ...btnPrimary, padding: "8px 12px", background: S.bg3, color: S.text, border: `1px solid ${S.border}` }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {voiceOrder && (
+                  <div style={{ background: S.bg3, border: `1px solid ${S.border}`, borderRadius: 10, padding: "10px 12px", fontSize: 12 }}>
+                    Order: {voiceOrder.order_id}
+                    <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
+                      <button
+                        onClick={pollVoiceStatus}
+                        disabled={voicePolling}
+                        style={{ ...btnPrimary, padding: "8px 12px", background: S.bg3, color: S.text, border: `1px solid ${S.border}` }}
+                      >
+                        {voicePolling ? "Checking…" : "Check Status"}
+                      </button>
+                      {voiceOrder.redirect_url && (
+                        <a
+                          href={voiceOrder.redirect_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ ...btnPrimary, padding: "8px 12px", background: S.brand, color: "#071014", textDecoration: "none" }}
+                        >
+                          Open Pay
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {voiceStatus && (
+                  <div style={{ fontSize: 12, color: S.muted }}>
+                    Status: {voiceStatus.order_status} · {voiceStatus.payment_status || "—"}
+                    <div style={{ marginTop: 6, color: S.text }}>{voiceStatus.voice_message}</div>
+                  </div>
+                )}
+                {voiceError && (
+                  <div style={{ color: S.red, fontSize: 12 }}>
+                    {voiceError}
+                  </div>
+                )}
+                {voiceSpeaking && <div style={{ fontSize: 11, color: S.faint }}>Speaking…</div>}
+                <div style={{ color: S.faint, fontSize: 11 }}>
+                  Tip: say “pay {product.price_str} for {product.title}” then say your name and “yes”.
+                </div>
+              </div>
+            </div>
+            )}
+
             <div style={{ ...card, padding: 22 }}>
               <p style={{ fontSize: 12, color: S.muted, textTransform: "uppercase",
                           letterSpacing: "0.06em", marginBottom: 14 }}>
@@ -1367,8 +1711,6 @@ function SuccessPage() {
   const isTest    = params.get("mode") === "test";
   const statusParam = params.get("status") || params.get("payment_status") || params.get("txn_status") || (isTest ? "TEST_INITIATED" : "PAID");
   const pineOrderId = params.get("order_id");
-  const [countdown, setCountdown] = useState(6);
-
   useEffect(() => {
     if (orderId && orderId !== "—") {
       confirmOrder({ order_id: orderId, status: statusParam, pine_labs_order_id: pineOrderId || undefined })
@@ -1377,19 +1719,13 @@ function SuccessPage() {
   }, [orderId, statusParam, pineOrderId]);
 
   useEffect(() => {
-    const id = setInterval(() => {
-      setCountdown((c) => (c > 0 ? c - 1 : 0));
-    }, 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  useEffect(() => {
-    if (countdown === 0) {
+    const id = setTimeout(() => {
       const home = window.location.origin + "/";
       try { navigate("/"); } catch {}
       window.location.replace(home);
-    }
-  }, [countdown, navigate]);
+    }, 1200);
+    return () => clearTimeout(id);
+  }, [navigate]);
 
   return (
     <PageShell>
@@ -1456,7 +1792,7 @@ function SuccessPage() {
           <ArrowRight size={16} /> Search Again
         </button>
         <p style={{ color: S.faint, fontSize: 12, marginTop: 10 }}>
-          Redirecting to home in {countdown}s…
+          Redirecting to home…
         </p>
         <button
           onClick={() => navigate("/orders")}
@@ -1560,11 +1896,22 @@ function OrdersPage() {
           <div style={{ display: "grid", gap: 10 }}>
             {orders.map((o) => (
               <div key={o.id} style={{ ...card, padding: 16, display: "grid", gridTemplateColumns: "1fr auto", gap: 12 }}>
-                <div>
+                <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: 12, alignItems: "center" }}>
+                  {o.product_thumbnail && (
+                    <div style={{
+                      width: 56, height: 56, borderRadius: 12, overflow: "hidden",
+                      background: S.bg2, border: `1px solid ${S.border}`,
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                    }}>
+                      <img src={o.product_thumbnail} alt={o.product_title || "Order"} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+                    </div>
+                  )}
+                  <div style={{ minWidth: 0 }}>
                   <p style={{ fontWeight: 600, fontSize: 14 }}>{o.product_title || "Order"}</p>
                   <p style={{ color: S.muted, fontSize: 12, marginTop: 4 }}>
                     {o.id} · {o.source || "—"} · {new Date(o.created_at).toLocaleString()}
                   </p>
+                </div>
                 </div>
                 <div style={{ textAlign: "right" }}>
                   <p style={{ fontWeight: 700, fontSize: 16 }}>₹{Number(o.amount).toLocaleString()}</p>
@@ -1594,6 +1941,8 @@ function WatchlistPage() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [savingId, setSavingId] = useState(null);
+  const [budgetEdits, setBudgetEdits] = useState({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1616,6 +1965,18 @@ function WatchlistPage() {
     if (deal || s === "deal_found") return S.green;
     if (s === "purchased") return S.brand;
     return S.muted;
+  };
+
+  const saveBudget = async (intentId) => {
+    const val = budgetEdits[intentId];
+    if (!val || Number(val) <= 0) return;
+    setSavingId(intentId);
+    try {
+      await updateIntent(intentId, { budget_max: Number(val) });
+      setItems((prev) => prev.map((i) => (i.id === intentId ? { ...i, budget_max: Number(val) } : i)));
+    } finally {
+      setSavingId(null);
+    }
   };
 
   return (
@@ -1669,8 +2030,17 @@ function WatchlistPage() {
         {!loading && items.length > 0 && (
           <div style={{ display: "grid", gap: 10 }}>
             {items.map((i) => (
-              <div key={i.id} style={{ ...card, padding: 16, display: "grid", gridTemplateColumns: "1fr auto", gap: 12 }}>
-                <div>
+              <div key={i.id} style={{ ...card, padding: 16, display: "grid", gridTemplateColumns: "auto 1fr auto", gap: 12, alignItems: "center" }}>
+                {i.thumbnail && (
+                  <div style={{
+                    width: 52, height: 52, borderRadius: 12, overflow: "hidden",
+                    background: S.bg2, border: `1px solid ${S.border}`,
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                  }}>
+                    <img src={i.thumbnail} alt={i.product_name || "Product"} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+                  </div>
+                )}
+                <div style={{ minWidth: 0 }}>
                   <p style={{ fontWeight: 600, fontSize: 14 }}>{i.product_name || i.raw_input || "Intent"}</p>
                   <p style={{ color: S.muted, fontSize: 12, marginTop: 4 }}>
                     {i.category || "—"} · Budget {i.budget_min ?? "—"} - {i.budget_max ?? "—"}
@@ -1683,6 +2053,23 @@ function WatchlistPage() {
                   <p style={{ color: S.faint, fontSize: 11, marginTop: 4 }}>
                     {i.timestamp ? new Date(i.timestamp).toLocaleString() : ""}
                   </p>
+                  <div style={{ marginTop: 8, display: "flex", gap: 6, alignItems: "center", justifyContent: "flex-end" }}>
+                    <input
+                      type="number"
+                      min={1}
+                      placeholder="Target"
+                      value={budgetEdits[i.id] ?? (i.budget_max || "")}
+                      onChange={(e) => setBudgetEdits((m) => ({ ...m, [i.id]: e.target.value }))}
+                      style={{ ...inputStyle, width: 110, padding: "6px 8px", fontSize: 12, background: S.bg3 }}
+                    />
+                    <button
+                      onClick={() => saveBudget(i.id)}
+                      disabled={savingId === i.id}
+                      style={{ ...btnPrimary, padding: "6px 10px", fontSize: 12 }}
+                    >
+                      {savingId === i.id ? "Saving…" : "Save"}
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -1696,6 +2083,347 @@ function WatchlistPage() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
+// PAGE: Insights
+// ─────────────────────────────────────────────────────────────────────────
+function InsightsPage() {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState("");
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoading(true);
+    listIntents("demo")
+      .then((data) => { if (mounted) setItems(data || []); })
+      .finally(() => { if (mounted) setLoading(false); });
+    return () => { mounted = false; };
+  }, []);
+
+  const byCategory = items.reduce((acc, i) => {
+    const key = i.category || "Uncategorized";
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+  const categoryEntries = Object.entries(byCategory).sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+  const budgets = items.map((i) => Number(i.budget_max || 0)).filter((v) => Number.isFinite(v) && v > 0);
+  const maxBudget = budgets.length ? Math.max(...budgets) : 1;
+
+  const thumbnails = items.map((i) => i.thumbnail).filter(Boolean).slice(0, 12);
+
+  const selectedItem = items.find((i) => i.id === selectedId) || items[0];
+
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      if (!selectedItem?.id) return;
+      setHistoryLoading(true);
+      try {
+        await refreshIntentPrice(selectedItem.id);
+        const data = await getIntentPriceHistory(selectedItem.id, 730);
+        if (mounted) setHistory(data || []);
+      } finally {
+        if (mounted) setHistoryLoading(false);
+      }
+    };
+    load();
+    return () => { mounted = false; };
+  }, [selectedItem?.id]);
+
+  const hashCode = (str) => {
+    let h = 0;
+    for (let i = 0; i < (str || "").length; i += 1) {
+      h = (h << 5) - h + str.charCodeAt(i);
+      h |= 0;
+    }
+    return Math.abs(h);
+  };
+
+  const buildSeries = (item) => {
+    if (!item) return [];
+    const seed = hashCode(item.id || item.product_name || item.raw_input || "x");
+    const base = Number(item.budget_max || 15000) || 15000;
+    const months = 24;
+    const series = [];
+    for (let i = months - 1; i >= 0; i -= 1) {
+      const drift = Math.sin((seed % 10) + i / 3) * (base * 0.04);
+      const noise = ((seed % (i + 7)) - 3) * (base * 0.003);
+      const trend = (i - months / 2) * (base * 0.002);
+      const value = Math.max(999, base + drift + noise + trend);
+      series.push({ month: i, value: Math.round(value) });
+    }
+    return series;
+  };
+
+  const series = history.length
+    ? history.map((p) => ({
+        value: Number(p.price),
+        date: p.collected_at,
+      }))
+    : buildSeries(selectedItem);
+  const maxVal = series.length ? Math.max(...series.map((p) => p.value)) : 1;
+  const minVal = series.length ? Math.min(...series.map((p) => p.value)) : 0;
+  const range = Math.max(1, maxVal - minVal);
+  const points = series.map((p, idx) => {
+    const x = (idx / (series.length - 1 || 1)) * 100;
+    const y = 100 - ((p.value - minVal) / range) * 100;
+    return `${x.toFixed(2)},${y.toFixed(2)}`;
+  }).join(" ");
+
+  return (
+    <PageShell>
+      <div style={{ minHeight: "60vh", padding: "10px 0" }}>
+        <div style={{ maxWidth: 1100, margin: "0 auto" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
+            <div>
+              <h1 style={{ fontSize: 24, fontWeight: 700 }}>Insights</h1>
+              <p style={{ color: S.muted, fontSize: 13, marginTop: 4 }}>Wishlist trends and snapshots</p>
+            </div>
+          </div>
+
+          {loading && (
+            <div style={{ ...card, padding: 30, display: "flex", alignItems: "center", gap: 10 }}>
+              <Loader2 size={18} style={{ animation: "spin 1s linear infinite" }} />
+              <span style={{ color: S.muted }}>Loading insights…</span>
+            </div>
+          )}
+
+          {!loading && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>
+              <div style={{ ...card, padding: 16, gridColumn: "1 / -1" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 600 }}>2‑Year Price Trend</div>
+                    <div style={{ fontSize: 11, color: S.muted, marginTop: 4 }}>
+                      {history.length ? "Based on SerpAPI snapshots." : "Replace with real history when available."}
+                    </div>
+                  </div>
+                  <select
+                    value={selectedItem?.id || ""}
+                    onChange={(e) => setSelectedId(e.target.value)}
+                    style={{ ...inputStyle, width: "auto", padding: "8px 12px", background: S.bg3 }}
+                  >
+                    {items.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.product_name || i.raw_input || "Item"}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={async () => {
+                      if (!selectedItem?.id) return;
+                      setHistoryLoading(true);
+                      try {
+                        await refreshIntentPrice(selectedItem.id);
+                        const data = await getIntentPriceHistory(selectedItem.id, 730);
+                        setHistory(data || []);
+                      } finally {
+                        setHistoryLoading(false);
+                      }
+                    }}
+                    style={{ ...btnPrimary, padding: "8px 12px" }}
+                  >
+                    {historyLoading ? "Updating…" : "Update Price"}
+                  </button>
+                </div>
+                {series.length < 7 ? (
+                  <div style={{ color: S.muted, fontSize: 12 }}>
+                    Collecting data… add at least 7 price points to see a trend.
+                  </div>
+                ) : (
+                  <div style={{ width: "100%", height: 220 }}>
+                    <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ width: "100%", height: "100%" }}>
+                      <rect x="0" y="0" width="100" height="100" fill={S.bg2} />
+                      <polyline
+                        fill="none"
+                        stroke={S.brand}
+                        strokeWidth="1.6"
+                        points={points}
+                      />
+                      <polyline
+                        fill="none"
+                        stroke="rgba(0,0,0,0.12)"
+                        strokeWidth="0.6"
+                        points={`0,100 100,100`}
+                      />
+                    </svg>
+                  </div>
+                )}
+                {series.length >= 7 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: S.muted, marginTop: 6 }}>
+                    <span>24 months ago</span>
+                    <span>Today</span>
+                  </div>
+                )}
+                {series.length > 0 && (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 10, marginTop: 12 }}>
+                    {(() => {
+                      const vals = series.map((p) => p.value);
+                      const last = vals[vals.length - 1];
+                      const min = Math.min(...vals);
+                      const max = Math.max(...vals);
+                      const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+                      const first = vals[0];
+                      const delta = first ? ((last - first) / first) * 100 : 0;
+                      const metric = (label, value, tone) => (
+                        <div style={{ background: S.bg3, border: `1px solid ${S.border}`, borderRadius: 10, padding: "8px 10px" }}>
+                          <div style={{ fontSize: 11, color: S.muted }}>{label}</div>
+                          <div style={{ fontSize: 14, fontWeight: 700, color: tone || S.text }}>{value}</div>
+                        </div>
+                      );
+                      return (
+                        <>
+                          {metric("Last", `₹${Math.round(last).toLocaleString()}`)}
+                          {metric("Min", `₹${Math.round(min).toLocaleString()}`, S.green)}
+                          {metric("Max", `₹${Math.round(max).toLocaleString()}`, S.red)}
+                          {metric("Average", `₹${Math.round(avg).toLocaleString()}`)}
+                          {metric("Δ%", `${delta >= 0 ? "+" : ""}${delta.toFixed(1)}%`, delta >= 0 ? S.red : S.green)}
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </PageShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// PAGE: Auth (Login / Signup)
+// ─────────────────────────────────────────────────────────────────────────
+function AuthPage() {
+  const navigate = useNavigate();
+  const [mode, setMode] = useState("login");
+  const [form, setForm] = useState({ email: "", password: "" });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  const submit = async () => {
+    setError("");
+    setSuccess("");
+    if (!form.email || !form.password) {
+      setError("Email and password required");
+      return;
+    }
+    setLoading(true);
+    try {
+      if (mode === "signup") {
+        await authSignup({ email: form.email, password: form.password });
+        setSuccess("Account created. You can log in now.");
+        setMode("login");
+      } else {
+        await authLogin({ email: form.email, password: form.password });
+        setSuccess("Logged in.");
+        try { localStorage.setItem("auth_user", "1"); } catch {}
+        setTimeout(() => navigate("/"), 400);
+      }
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || "Request failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <PageShell>
+      <div style={{ minHeight: "70vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
+        <div style={{ ...card, padding: 32, width: "100%", maxWidth: 420 }}>
+          <div style={{ textAlign: "center", marginBottom: 16 }}>
+            <div style={{ fontSize: 20, fontWeight: 700 }}>Welcome to YaadKaro AI</div>
+            <div style={{ fontSize: 12, color: S.muted, marginTop: 4 }}>Sign in to continue</div>
+          </div>
+          <div style={{ display: "flex", gap: 8, justifyContent: "center", marginBottom: 18 }}>
+            <button
+              onClick={() => setMode("login")}
+              style={{
+                ...btnPrimary,
+                background: mode === "login" ? S.brand : "transparent",
+                color: mode === "login" ? "#fff" : S.text,
+                border: `1px solid ${S.border}`,
+                padding: "8px 14px",
+                borderRadius: 999,
+              }}
+            >
+              Login
+            </button>
+            <button
+              onClick={() => setMode("signup")}
+              style={{
+                ...btnPrimary,
+                background: mode === "signup" ? S.brand : "transparent",
+                color: mode === "signup" ? "#fff" : S.text,
+                border: `1px solid ${S.border}`,
+                padding: "8px 14px",
+                borderRadius: 999,
+              }}
+            >
+              Sign Up
+            </button>
+          </div>
+          <div style={{ display: "grid", gap: 12 }}>
+            <input
+              style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+              placeholder="Email"
+              type="email"
+              value={form.email}
+              onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+            />
+            <input
+              style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }}
+              placeholder="Password"
+              type="password"
+              value={form.password}
+              onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+              onKeyDown={(e) => e.key === "Enter" && submit()}
+            />
+          </div>
+          {error && <div style={{ color: S.red, fontSize: 12, marginTop: 10 }}>{error}</div>}
+          {success && <div style={{ color: S.green, fontSize: 12, marginTop: 10 }}>{success}</div>}
+          <button
+            onClick={submit}
+            disabled={loading}
+            style={{ ...btnPrimary, width: "100%", justifyContent: "center", marginTop: 16 }}
+          >
+            {loading ? "Please wait…" : mode === "signup" ? "Create Account" : "Login"}
+          </button>
+        </div>
+      </div>
+    </PageShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// PAGE: Logout
+// ─────────────────────────────────────────────────────────────────────────
+function LogoutPage() {
+  useEffect(() => {
+    try { localStorage.removeItem("auth_user"); } catch {}
+  }, []);
+  return (
+    <PageShell>
+      <div style={{ minHeight: "50vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div style={{ ...card, padding: 24, textAlign: "center" }}>
+          <div style={{ fontWeight: 600, marginBottom: 6 }}>Signed out</div>
+          <button
+            onClick={() => window.location.replace("/auth")}
+            style={{ ...btnPrimary, padding: "10px 16px" }}
+          >
+            Go to Login
+          </button>
+        </div>
+      </div>
+    </PageShell>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
 // ROOT APP
 // ─────────────────────────────────────────────────────────────────────────
 export default function App() {
@@ -1703,14 +2431,17 @@ export default function App() {
     <BrowserRouter>
       <DealAlertBanner />
       <Routes>
-        <Route path="/"                element={<DashboardPage />} />
-        <Route path="/search"          element={<SearchWrapper />} />
-        <Route path="/results"         element={<ResultsPage />} />
-        <Route path="/checkout"        element={<CheckoutPage />} />
-        <Route path="/payment-success" element={<SuccessPage />} />
-        <Route path="/orders"          element={<OrdersPage />} />
-        <Route path="/watchlist"       element={<WatchlistPage />} />
-        <Route path="*"                element={<DashboardPage />} />
+        <Route path="/auth"            element={<AuthPage />} />
+        <Route path="/logout"          element={<LogoutPage />} />
+        <Route path="/"                element={<RequireAuth><DashboardPage /></RequireAuth>} />
+        <Route path="/search"          element={<RequireAuth><SearchWrapper /></RequireAuth>} />
+        <Route path="/results"         element={<RequireAuth><ResultsPage /></RequireAuth>} />
+        <Route path="/checkout"        element={<RequireAuth><CheckoutPage /></RequireAuth>} />
+        <Route path="/insights"        element={<RequireAuth><InsightsPage /></RequireAuth>} />
+        <Route path="/payment-success" element={<RequireAuth><SuccessPage /></RequireAuth>} />
+        <Route path="/orders"          element={<RequireAuth><OrdersPage /></RequireAuth>} />
+        <Route path="/watchlist"       element={<RequireAuth><WatchlistPage /></RequireAuth>} />
+        <Route path="*"                element={<RequireAuth><DashboardPage /></RequireAuth>} />
       </Routes>
     </BrowserRouter>
   );

@@ -33,6 +33,21 @@ export async function searchIntents(query, user_id = "demo", top_k = 5) {
   return resp.data;
 }
 
+export async function updateIntent(intent_id, fields) {
+  const resp = await axios.post(`${API_BASE}/api/intents/update`, { intent_id, fields });
+  return resp.data;
+}
+
+export async function refreshIntentPrice(intent_id) {
+  const resp = await axios.post(`${API_BASE}/api/intents/refresh-price`, { intent_id });
+  return resp.data;
+}
+
+export async function getIntentPriceHistory(intent_id, days = 730) {
+  const resp = await axios.get(`${API_BASE}/api/intents/price-history`, { params: { intent_id, days } });
+  return resp.data;
+}
+
 export async function dealCheck(intent_id, user_id = "demo") {
   const resp = await axios.post(`${API_BASE}/api/deal-check`, { intent_id, user_id });
   return resp.data;
@@ -55,5 +70,35 @@ export async function listOrders() {
 
 export async function confirmOrder(payload) {
   const resp = await axios.post(`${API_BASE}/api/orders/confirm`, payload);
+  return resp.data;
+}
+
+export async function authSignup(payload) {
+  const resp = await axios.post(`${API_BASE}/api/auth/signup`, payload);
+  return resp.data;
+}
+
+export async function authLogin(payload) {
+  const resp = await axios.post(`${API_BASE}/api/auth/login`, payload);
+  return resp.data;
+}
+
+export async function voiceGetCards(customer_id = "demo_customer") {
+  const resp = await axios.get(`${API_BASE}/api/voice/cards`, { params: { customer_id } });
+  return resp.data;
+}
+
+export async function voiceChat(payload) {
+  const resp = await axios.post(`${API_BASE}/api/voice/chat`, payload);
+  return resp.data;
+}
+
+export async function voiceCreateOrder(payload) {
+  const resp = await axios.post(`${API_BASE}/api/voice/create-order`, payload);
+  return resp.data;
+}
+
+export async function voiceOrderStatus(order_id) {
+  const resp = await axios.get(`${API_BASE}/api/voice/order-status/${order_id}`);
   return resp.data;
 }

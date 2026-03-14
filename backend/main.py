@@ -6,6 +6,7 @@ import httpx
 import hashlib
 import hmac
 import re
+import smtplib
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Optional
 import urllib.parse
@@ -16,6 +17,7 @@ import uuid
 from intent_agent import extract_intent
 from memory import save_intent, list_intents, delete_intent, search_intents, update_intent
 from payment_optimizer import optimize_payment
+from voice_agent import router as voice_router
 
 
 # ── Settings ──────────────────────────────────────────────────────────────
@@ -35,11 +37,18 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5174"
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-2.5-flash"
+    EMAIL_SENDER: str = ""
+    EMAIL_PASSWORD: str = ""
+    EMAIL_RECIPIENT: str = ""
+    EMAIL_SMTP_HOST: str = "smtp.gmail.com"
+    EMAIL_SMTP_PORT: int = 587
+    AUTH_SALT: str = "change_me"
 
 
 settings = Settings()
 
 app = FastAPI(title="ShopAgent", version="1.0.0")
+app.include_router(voice_router)
 
 # ── Simple SQLite storage (local dev) ────────────────────────────────────
 DB_PATH = "shopagent.db"
@@ -59,8 +68,37 @@ def _db_init():
                 status TEXT NOT NULL,
                 amount REAL NOT NULL,
                 product_title TEXT,
+                product_thumbnail TEXT,
+                product_link TEXT,
                 source TEXT,
                 created_at TEXT NOT NULL
+            )
+            """
+        )
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
+        if "product_thumbnail" not in cols:
+            conn.execute("ALTER TABLE orders ADD COLUMN product_thumbnail TEXT")
+        if "product_link" not in cols:
+            conn.execute("ALTER TABLE orders ADD COLUMN product_link TEXT")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS price_history (
+                id TEXT PRIMARY KEY,
+                intent_id TEXT NOT NULL,
+                price REAL NOT NULL,
+                price_str TEXT,
+                source TEXT,
+                collected_at TEXT NOT NULL
             )
             """
         )
@@ -120,6 +158,7 @@ class CheckoutRequest(BaseModel):
     price: float
     source: str
     product_link: str
+    product_thumbnail: Optional[str] = None
     customer_name: str
     customer_email: str
     customer_phone: str
@@ -147,6 +186,15 @@ class IntentSearchRequest(BaseModel):
     top_k: int = 5
 
 
+class IntentUpdateRequest(BaseModel):
+    intent_id: str
+    fields: dict
+
+
+class IntentPriceRefreshRequest(BaseModel):
+    intent_id: str
+
+
 class DealCheckRequest(BaseModel):
     intent_id: Optional[str] = None
     intent: Optional[dict] = None
@@ -162,6 +210,18 @@ class OrderConfirmRequest(BaseModel):
     order_id: str
     status: str
     pine_labs_order_id: Optional[str] = None
+
+
+class AuthSignupRequest(BaseModel):
+    email: str
+    password: str
+
+
+class AuthLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -216,6 +276,55 @@ def _preferred_method_code(label: Optional[str]) -> Optional[str]:
     if "card" in l or "hdfc" in l or "icici" in l:
         return "CARD"
     return None
+
+
+def _hash_password(email: str, password: str) -> str:
+    raw = f"{email.lower().strip()}::{password}::{settings.AUTH_SALT}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _send_deal_email(product: str, price: float, source: str, link: str = "") -> None:
+    if not (settings.EMAIL_SENDER and settings.EMAIL_PASSWORD and settings.EMAIL_RECIPIENT):
+        return
+    subject = f"Deal Found: {product[:60]}"
+    body = (
+        f"Deal found!\n\n"
+        f"Product: {product}\n"
+        f"Price: ₹{price:,.0f}\n"
+        f"Store: {source}\n"
+        f"Link: {link}\n"
+    )
+    msg = f"From: {settings.EMAIL_SENDER}\r\nTo: {settings.EMAIL_RECIPIENT}\r\nSubject: {subject}\r\n\r\n{body}"
+    with smtplib.SMTP(settings.EMAIL_SMTP_HOST, settings.EMAIL_SMTP_PORT) as server:
+        server.ehlo()
+        server.starttls()
+        server.login(settings.EMAIL_SENDER, settings.EMAIL_PASSWORD)
+        server.sendmail(settings.EMAIL_SENDER, settings.EMAIL_RECIPIENT, msg)
+
+
+def _get_intent_by_id(intent_id: str, user_id: Optional[str] = None) -> Optional[dict]:
+    intents = list_intents(user_id=user_id)
+    for i in intents:
+        if i.get("id") == intent_id:
+            return i
+    return None
+
+
+def _insert_price_history(intent_id: str, price: float, price_str: str, source: str) -> None:
+    with _db_connect() as conn:
+        conn.execute(
+            "INSERT INTO price_history (id, intent_id, price, price_str, source, collected_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                f"PH-{uuid.uuid4().hex[:12].upper()}",
+                intent_id,
+                float(price),
+                price_str[:40],
+                source[:100],
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        conn.commit()
 
 
 def _plural_headers(token: str) -> dict:
@@ -496,6 +605,56 @@ async def intents_search(req: IntentSearchRequest):
     return search_intents(req.query, user_id=req.user_id, top_k=req.top_k)
 
 
+@app.post("/api/intents/update")
+async def intents_update(req: IntentUpdateRequest):
+    update_intent(req.intent_id, req.fields)
+    return {"ok": True}
+
+
+@app.get("/api/intents/price-history")
+async def intents_price_history(intent_id: str, days: int = 730):
+    days = max(1, min(int(days), 3650))
+    cutoff = datetime.now(timezone.utc).timestamp() - days * 86400
+    with _db_connect() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT intent_id, price, price_str, source, collected_at "
+            "FROM price_history WHERE intent_id = ? AND strftime('%s', collected_at) >= ? "
+            "ORDER BY collected_at ASC",
+            (intent_id, int(cutoff)),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/intents/refresh-price")
+async def intents_refresh_price(req: IntentPriceRefreshRequest):
+    intent = _get_intent_by_id(req.intent_id)
+    if not intent:
+        raise HTTPException(404, "Intent not found")
+    product_name = intent.get("product_name") or intent.get("raw_input")
+    if not product_name:
+        raise HTTPException(400, "Intent missing product_name")
+
+    # Avoid multiple writes per day
+    today = datetime.now(timezone.utc).date().isoformat()
+    with _db_connect() as conn:
+        row = conn.execute(
+            "SELECT collected_at FROM price_history WHERE intent_id = ? "
+            "ORDER BY collected_at DESC LIMIT 1",
+            (req.intent_id,),
+        ).fetchone()
+    if row and str(row[0]).startswith(today):
+        return {"ok": True, "message": "Already updated today"}
+
+    results = await search_products(SearchRequest(query=product_name, max_results=20))
+    if not results:
+        raise HTTPException(404, "No prices found")
+
+    best = min(results, key=lambda r: r.price)
+    _insert_price_history(req.intent_id, best.price, best.price_str, best.source)
+    return {"ok": True, "price": best.price, "price_str": best.price_str, "source": best.source}
+
+
 @app.post("/api/deal-check")
 async def deal_check(req: DealCheckRequest):
     intent = req.intent
@@ -509,6 +668,7 @@ async def deal_check(req: DealCheckRequest):
     product_name = intent.get("product_name") or intent.get("raw_input")
     if not product_name:
         raise HTTPException(400, "Intent missing product_name")
+    prev_deal_found = bool(intent.get("deal_found"))
 
     results = await search_products(SearchRequest(query=product_name, max_results=20))
     if not results:
@@ -525,6 +685,12 @@ async def deal_check(req: DealCheckRequest):
 
     if req.intent_id:
         update_intent(req.intent_id, {"deal_found": deal_found, "status": "deal_found" if deal_found else "watching"})
+        if deal_found and not prev_deal_found:
+            try:
+                _send_deal_email(product_name, best.price, best.source, best.link)
+                update_intent(req.intent_id, {"deal_notified": True})
+            except Exception:
+                pass
 
     return {
         "deal_found": deal_found,
@@ -573,14 +739,16 @@ async def checkout(req: CheckoutRequest):
     if mode == "test" or (mode == "auto" and (auto_missing_legacy or auto_missing_plural)):
         with _db_connect() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO orders (id, pine_labs_order_id, status, amount, product_title, source, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO orders (id, pine_labs_order_id, status, amount, product_title, product_thumbnail, product_link, source, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     order_id,
                     f"TEST_{order_id}",
                     "test_initiated",
                     float(amount_rupees),
                     req.product_title[:200],
+                    (req.product_thumbnail or "")[:500],
+                    (req.product_link or "")[:1000],
                     req.source[:100],
                     datetime.now(timezone.utc).isoformat(),
                 ),
@@ -659,14 +827,16 @@ async def checkout(req: CheckoutRequest):
 
         with _db_connect() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO orders (id, pine_labs_order_id, status, amount, product_title, source, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO orders (id, pine_labs_order_id, status, amount, product_title, product_thumbnail, product_link, source, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     order_id,
                     plural_order_id,
                     "initiated",
                     float(amount_rupees),
                     req.product_title[:200],
+                    (req.product_thumbnail or "")[:500],
+                    (req.product_link or "")[:1000],
                     req.source[:100],
                     datetime.now(timezone.utc).isoformat(),
                 ),
@@ -724,14 +894,16 @@ async def checkout(req: CheckoutRequest):
 
     with _db_connect() as conn:
         conn.execute(
-            "INSERT OR REPLACE INTO orders (id, pine_labs_order_id, status, amount, product_title, source, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO orders (id, pine_labs_order_id, status, amount, product_title, product_thumbnail, product_link, source, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 order_id,
                 pine_data.get("order_id", order_id),
                 "initiated",
                 float(amount_rupees),
                 req.product_title[:200],
+                (req.product_thumbnail or "")[:500],
+                (req.product_link or "")[:1000],
                 req.source[:100],
                 datetime.now(timezone.utc).isoformat(),
             ),
@@ -775,10 +947,47 @@ async def list_orders():
     with _db_connect() as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
-            "SELECT id, pine_labs_order_id, status, amount, product_title, source, created_at "
+            "SELECT id, pine_labs_order_id, status, amount, product_title, product_thumbnail, product_link, source, created_at "
             "FROM orders ORDER BY created_at DESC LIMIT 100"
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+@app.post("/api/auth/signup")
+async def auth_signup(req: AuthSignupRequest):
+    email = req.email.strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(400, "Invalid email")
+    if not req.password or len(req.password) < 6:
+        raise HTTPException(400, "Password must be at least 6 characters")
+    user_id = f"U-{uuid.uuid4().hex[:10].upper()}"
+    pwd_hash = _hash_password(email, req.password)
+    with _db_connect() as conn:
+        try:
+            conn.execute(
+                "INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
+                (user_id, email, pwd_hash, datetime.now(timezone.utc).isoformat()),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "Email already exists")
+    return {"ok": True, "user_id": user_id, "email": email}
+
+
+@app.post("/api/auth/login")
+async def auth_login(req: AuthLoginRequest):
+    email = req.email.strip().lower()
+    if not email or not req.password:
+        raise HTTPException(400, "Email and password required")
+    pwd_hash = _hash_password(email, req.password)
+    with _db_connect() as conn:
+        row = conn.execute(
+            "SELECT id, email FROM users WHERE email = ? AND password_hash = ?",
+            (email, pwd_hash),
+        ).fetchone()
+    if not row:
+        raise HTTPException(401, "Invalid credentials")
+    return {"ok": True, "user_id": row[0], "email": row[1]}
 
 
 @app.post("/api/orders/confirm")

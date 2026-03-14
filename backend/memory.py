@@ -79,6 +79,8 @@ def save_intent(intent: dict, user_id: str = "demo") -> dict:
         "status": _meta_value(intent.get("status") or "watching"),
         "deal_found": _meta_value(bool(intent.get("deal_found", False))),
         "raw_input": _meta_value(intent.get("raw_input") or ""),
+        "thumbnail": _meta_value(intent.get("thumbnail") or ""),
+        "product_url": _meta_value(intent.get("product_url") or ""),
     }
     document = intent.get("raw_input") or intent.get("product_name") or ""
     _collection.add(ids=[intent_id], documents=[document], metadatas=[metadata])
